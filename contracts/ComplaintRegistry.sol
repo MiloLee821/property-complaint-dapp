@@ -26,6 +26,7 @@ contract ComplaintRegistry {
         address reporter;      // 提交人（业主）
         string category;       // 类别，如「电梯」「噪音」「停车」
         string contentHash;    // 投诉正文 + 证据的哈希（链下内容指纹）
+        string contentUri;     // 内容地址，如 ipfs://Qm...；未上传时为 local://xxx 或空
         uint64 createdAt;      // 提交时间
         uint64 updatedAt;      // 最后一次状态变更时间
         Status status;         // 当前状态
@@ -35,6 +36,7 @@ contract ComplaintRegistry {
     struct HandlingRecord {
         address handler;       // 处理人（物业）
         string contentHash;    // 处理说明 + 现场照片的哈希
+        string contentUri;     // 处理材料的内容地址
         Status newStatus;      // 这一步把投诉改成了什么状态
         uint64 createdAt;      // 处理时间
     }
@@ -56,6 +58,7 @@ contract ComplaintRegistry {
         address indexed reporter,
         string category,
         string contentHash,
+        string contentUri,
         uint64 createdAt
     );
 
@@ -64,6 +67,7 @@ contract ComplaintRegistry {
         address indexed handler,
         Status newStatus,
         string contentHash,
+        string contentUri,
         uint64 createdAt
     );
 
@@ -116,14 +120,16 @@ contract ComplaintRegistry {
      * @notice 提交一条投诉
      * @param category 投诉类别，不能为空
      * @param contentHash 链下投诉内容的哈希，不能为空
+     * @param contentUri 链下内容地址（如 ipfs://Qm...），可为空：内容只存在本地时传 local:// 或空串
      * @return id 新投诉的编号，从 1 开始
      * @dev 不限制提交人身份：一个地址可以代表一位业主，也可以代表业委会代提。
      *      真要限制就得引入白名单，但白名单本身又由中心化管理，反而削弱存证可信度。
      */
-    function submitComplaint(string calldata category, string calldata contentHash)
-        external
-        returns (uint256 id)
-    {
+    function submitComplaint(
+        string calldata category,
+        string calldata contentHash,
+        string calldata contentUri
+    ) external returns (uint256 id) {
         if (bytes(category).length == 0 || bytes(contentHash).length == 0) revert EmptyField();
 
         id = ++complaintCount;
@@ -134,13 +140,14 @@ contract ComplaintRegistry {
             reporter: msg.sender,
             category: category,
             contentHash: contentHash,
+            contentUri: contentUri,
             createdAt: now_,
             updatedAt: now_,
             status: Status.Pending,
             recordCount: 0
         });
 
-        emit ComplaintSubmitted(id, msg.sender, category, contentHash, now_);
+        emit ComplaintSubmitted(id, msg.sender, category, contentHash, contentUri, now_);
     }
 
     // ---------------------------------------------------------------
@@ -151,14 +158,17 @@ contract ComplaintRegistry {
      * @notice 追加一条处理记录，并把投诉推进到新状态
      * @param id 投诉编号
      * @param contentHash 本次处理说明/照片的哈希
+     * @param contentUri 本次处理材料的内容地址（如 ipfs://Qm...），可为空
      * @param newStatus 目标状态，必须符合状态机
      * @dev 每条记录只增不改：合约里没有任何修改或删除历史记录的函数，
      *      这是「处理过程可追溯」的底线。
      */
-    function handleComplaint(uint256 id, string calldata contentHash, Status newStatus)
-        external
-        onlyManager
-    {
+    function handleComplaint(
+        uint256 id,
+        string calldata contentHash,
+        string calldata contentUri,
+        Status newStatus
+    ) external onlyManager {
         if (bytes(contentHash).length == 0) revert EmptyField();
 
         Complaint storage c = _complaints[id];
@@ -178,6 +188,7 @@ contract ComplaintRegistry {
             HandlingRecord({
                 handler: msg.sender,
                 contentHash: contentHash,
+                contentUri: contentUri,
                 newStatus: newStatus,
                 createdAt: now_
             })
@@ -187,7 +198,7 @@ contract ComplaintRegistry {
         c.updatedAt = now_;
         c.recordCount += 1;
 
-        emit ComplaintHandled(id, msg.sender, newStatus, contentHash, now_);
+        emit ComplaintHandled(id, msg.sender, newStatus, contentHash, contentUri, now_);
     }
 
     /// @dev 状态机白名单：只允许沿这几条边前进，禁止跳步和回退

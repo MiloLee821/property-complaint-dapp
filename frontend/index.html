@@ -75,7 +75,7 @@ button.primary:hover:not(:disabled) { color: #fff; filter: brightness(1.06); }
 button.sm { padding: 5px 10px; font-size: 12.5px; }
 
 main { padding-top: 32px; }
-.layout { display: grid; grid-template-columns: 380px 1fr; gap: 24px; align-items: start; }
+.layout { display: grid; grid-template-columns: 390px 1fr; gap: 24px; align-items: start; }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
 
 .panel {
@@ -99,7 +99,24 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
   margin-top: 10px; min-height: 18px;
 }
 
-.list-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+/* 链下存储设置区，默认折叠，避免抢走主流程注意力 */
+.settings {
+  margin-top: 18px; border: 1px solid var(--line); border-radius: 10px;
+  padding: 0 14px; background: var(--bg);
+}
+.settings summary {
+  cursor: pointer; font-size: 13px; font-weight: 600; padding: 10px 0;
+  list-style: none; display: flex; align-items: center; gap: 6px;
+}
+.settings summary::-webkit-details-marker { display: none; }
+.settings summary::before { content: "▸"; color: var(--mute); font-size: 11px; }
+.settings[open] summary::before { content: "▾"; }
+.settings summary span.mode { color: var(--accent); }
+.settings .inner { padding-bottom: 14px; }
+.settings label:first-child { margin-top: 4px; }
+.settings .tip { font-size: 12px; color: var(--mute); margin-top: 8px; }
+
+.list-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; gap: 12px; flex-wrap: wrap; }
 .list-head h2 { font-size: 16px; }
 .count { font-size: 13px; color: var(--mute); }
 
@@ -128,6 +145,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
   font-family: ui-monospace, Consolas, monospace; font-size: 11.5px;
   color: var(--mute); margin-top: 10px; word-break: break-all;
 }
+.hashline a { color: var(--accent); text-decoration: none; }
+.hashline a:hover { text-decoration: underline; }
 .records { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 12px; }
 .records h4 { font-size: 13px; color: var(--mute); margin-bottom: 8px; }
 .record {
@@ -142,7 +161,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
 }
 .verify.ok { color: var(--ok); }
 .verify.bad { color: var(--danger); }
-.verify.none { color: var(--mute); }
+.verify.none { color: var(--mute); font-weight: 500; }
 
 .handle-box { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
 .handle-row { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -163,6 +182,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
   font-size: 13px; color: var(--mute); background: var(--bg);
   border: 1px dashed var(--line); border-radius: 9px; padding: 12px 14px; margin-top: 20px;
 }
+.note code { font-size: 12px; }
 </style>
 </head>
 <body>
@@ -183,7 +203,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
   <div class="layout">
     <section class="panel">
       <h2>提交投诉</h2>
-      <p class="hint">正文保存在本地浏览器（模拟链下数据库），链上只写它的哈希。</p>
+      <p class="hint">正文存在链下（本地浏览器或 IPFS），链上只写它的哈希和地址。</p>
 
       <label for="category">类别</label>
       <select id="category">
@@ -198,16 +218,42 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
       <label for="content">投诉内容</label>
       <textarea id="content" placeholder="例如：3 号楼 2 单元电梯夜间异响，持续一周。"></textarea>
 
-      <div class="hashline" id="hashPreview"></div>
+      <div class="hash-preview" id="hashPreview"></div>
 
       <div class="form-foot">
         <button class="primary" id="submitBtn" disabled>提交上链</button>
         <span class="hint" style="margin:0">未连接钱包时只能浏览</span>
       </div>
 
+      <details class="settings" id="settings">
+        <summary>链下存储：<span class="mode" id="modeName">本地浏览器</span></summary>
+        <div class="inner">
+          <label for="storeMode">存储模式</label>
+          <select id="storeMode">
+            <option value="local">本地浏览器（localStorage）</option>
+            <option value="ipfs">IPFS 节点（Kubo HTTP API）</option>
+            <option value="manual">手动填 CID（内容已在别处上传）</option>
+          </select>
+
+          <div id="ipfsFields" style="display:none">
+            <label for="ipfsApi">IPFS API 地址（上传用）</label>
+            <input id="ipfsApi" placeholder="http://127.0.0.1:5001" />
+            <label for="gateway">网关地址（读取用）</label>
+            <input id="gateway" placeholder="http://127.0.0.1:8080/ipfs/" />
+            <p class="tip">本机跑 <code>ipfs daemon</code> 时，API 默认 5001、网关默认 8080。想换成本机以外的人也能读的地址，网关填公共网关。</p>
+          </div>
+
+          <div id="manualFields" style="display:none">
+            <label for="manualCid">内容 CID</label>
+            <input id="manualCid" placeholder="Qm... 或 bafy..." />
+            <p class="tip">手动模式不上传，只把 CID 记到链上。哈希仍按左侧输入框的正文计算，两者要对应同一份内容才有意义。</p>
+          </div>
+        </div>
+      </details>
+
       <div class="note">
-        链上不存正文，只存 <code>keccak256(正文)</code>。这条哈希一旦上链就无法改动，
-        拿本地正文重算一次再比对，就能验证内容有没有被篡改。
+        链上不存正文，只存 <code>keccak256(正文)</code> 和内容地址。哈希一旦上链就无法改动，
+        拿链下原文重算一次再比对，就能验证内容有没有被篡改。
       </div>
     </section>
 
@@ -225,21 +271,24 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
 <div class="toast" id="toast"></div>
 
 <script src="https://fastly.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<script src="storage.js"></script>
 <script>
 /* ===== 合约 ABI：只声明用到的函数，够前端读写即可 ===== */
 const ABI = [
   "function complaintCount() view returns (uint256)",
   "function owner() view returns (address)",
   "function managers(address) view returns (bool)",
-  "function submitComplaint(string category, string contentHash) returns (uint256)",
-  "function handleComplaint(uint256 id, string contentHash, uint8 newStatus)",
-  "function getComplaint(uint256 id) view returns (tuple(uint256 id, address reporter, string category, string contentHash, uint64 createdAt, uint64 updatedAt, uint8 status, uint32 recordCount))",
-  "function getRecord(uint256 id, uint256 index) view returns (tuple(address handler, string contentHash, uint8 newStatus, uint64 createdAt))",
+  "function submitComplaint(string category, string contentHash, string contentUri) returns (uint256)",
+  "function handleComplaint(uint256 id, string contentHash, string contentUri, uint8 newStatus)",
+  "function getComplaint(uint256 id) view returns (tuple(uint256 id, address reporter, string category, string contentHash, string contentUri, uint64 createdAt, uint64 updatedAt, uint8 status, uint32 recordCount))",
+  "function getRecord(uint256 id, uint256 index) view returns (tuple(address handler, string contentHash, string contentUri, uint8 newStatus, uint64 createdAt))",
   "function getRecordCount(uint256 id) view returns (uint256)",
   "function verifyRecordHash(uint256 id, uint256 index, string contentHash) view returns (bool)"
 ];
 
 const STATUS = ["待处理", "处理中", "已解决", "已驳回"];
+const SETTINGS_KEY = "complaint-storage-settings";
+const MODE_LABEL = { local: "本地浏览器", ipfs: "IPFS 节点", manual: "手动填 CID" };
 
 /* 合约地址：优先读 deployed.json，读不到就用默认值，也可用 ?address= 覆盖 */
 let CONTRACT_ADDRESS = "";
@@ -249,6 +298,11 @@ let signer = null;
 let contract = null;
 let currentAccount = "";
 let isManager = false;
+
+/* 链下存储适配器（frontend/storage.js），模式由左侧设置决定 */
+let store = null;
+/* 已经取过的内容缓存在内存里，避免同一地址反复请求 */
+const contentCache = new Map();
 
 const $ = (id) => document.getElementById(id);
 
@@ -264,19 +318,71 @@ function short(addr) {
   return addr ? addr.slice(0, 6) + "…" + addr.slice(-4) : "";
 }
 
-/* 把链下内容存进 localStorage，模拟"数据库/IPFS 保存原文"这一步 */
-const store = {
-  get(key, id) {
-    const raw = localStorage.getItem("complaints:" + id);
-    return raw || null;
-  },
-  set(id, obj) {
-    localStorage.setItem("complaints:" + id, JSON.stringify(obj));
-  }
-};
-
 function hashText(text) {
   return ethers.keccak256(ethers.toUtf8Bytes(text));
+}
+
+/* ===== 存储设置 ===== */
+function readSettings() {
+  try {
+    return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+  } catch (e) {
+    return {};
+  }
+}
+
+function applySettings(s) {
+  if (s.mode) $("storeMode").value = s.mode;
+  if (s.ipfsApi) $("ipfsApi").value = s.ipfsApi;
+  if (s.gateway) $("gateway").value = s.gateway;
+  if (s.manualCid) $("manualCid").value = s.manualCid;
+}
+
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+    mode: $("storeMode").value,
+    ipfsApi: $("ipfsApi").value.trim(),
+    gateway: $("gateway").value.trim(),
+    manualCid: $("manualCid").value.trim()
+  }));
+}
+
+/** 按当前设置重建适配器；切模式后要调一次 */
+function rebuildStore() {
+  const mode = $("storeMode").value;
+  $("modeName").textContent = MODE_LABEL[mode] || mode;
+  $("ipfsFields").style.display = mode === "ipfs" ? "block" : "none";
+  $("manualFields").style.display = mode === "manual" ? "block" : "none";
+
+  store = ContentStore.create({
+    mode: mode,
+    ipfsApi: $("ipfsApi").value.trim() || undefined,
+    gateway: $("gateway").value.trim() || undefined,
+    cid: $("manualCid").value.trim(),
+    storage: localStorage
+  });
+  saveSettings();
+}
+
+/** 取链下原文；取不到返回 null，由渲染逻辑给出提示 */
+async function fetchContent(uri) {
+  if (!uri) return null;
+  if (contentCache.has(uri)) return contentCache.get(uri);
+  const text = await store.get(uri);
+  contentCache.set(uri, text);
+  return text;
+}
+
+/** 内容地址的展示：ipfs 地址做成网关链接，本地地址只显示前缀 */
+function uriHtml(uri) {
+  if (!uri) return "内容地址 未设置（仅本地保存）";
+  const safe = escapeHtml(uri);
+  if (uri.startsWith("ipfs://")) {
+    const cid = uri.slice("ipfs://".length);
+    const href = escapeHtml(store.gateway + cid);
+    return `内容地址 <a href="${href}" target="_blank" rel="noopener">${safe}</a>`;
+  }
+  return `内容地址 ${safe}`;
 }
 
 /* ===== 连接钱包 ===== */
@@ -322,6 +428,82 @@ async function connect() {
   }
 }
 
+/* ===== 单条投诉的渲染（含链下内容回读）===== */
+async function renderCard(c) {
+  const id = Number(c.id);
+  const st = Number(c.status);
+  const recordCount = Number(c.recordCount);
+
+  /* 处理留痕，逐条回读链下材料并做哈希校验 */
+  const recordHtml = [];
+  for (let i = 0; i < recordCount; i++) {
+    const r = await contract.getRecord(id, i);
+    const text = await fetchContent(r.contentUri);
+    let verifyHtml = '<span class="verify none">链下材料取不到，无法校验</span>';
+    if (text) {
+      const ok = await contract.verifyRecordHash(id, i, hashText(text));
+      verifyHtml = ok
+        ? '<span class="verify ok">✓ 与链上哈希一致</span>'
+        : '<span class="verify bad">✗ 内容已被改动</span>';
+    }
+    recordHtml.push(`
+      <div class="record">
+        <div class="rtop">
+          <span>处理人 ${short(r.handler)} · 推进到「${STATUS[Number(r.newStatus)]}」</span>
+          <span>${formatTime(r.createdAt)}</span>
+        </div>
+        <div class="rtext">${text ? escapeHtml(text) : "<i>（链下材料未取到）</i>"}</div>
+        <div class="hashline">哈希 ${shortHash(r.contentHash)}｜${uriHtml(r.contentUri)}</div>
+        ${verifyHtml}
+      </div>
+    `);
+  }
+
+  /* 投诉正文 */
+  const body = await fetchContent(c.contentUri);
+  let bodyHtml = '<div class="body-text missing">链下原文取不到（内容未上传 / 节点或网关不可达 / 换了设备），只能用哈希核对</div>';
+  let bodyVerify = "";
+  if (body) {
+    const ok = hashText(body) === c.contentHash;
+    bodyHtml = `<div class="body-text">${escapeHtml(body)}</div>`;
+    bodyVerify = ok
+      ? '<span class="verify ok">✓ 与链上哈希一致</span>'
+      : '<span class="verify bad">✗ 内容已被改动</span>';
+  }
+
+  let handleHtml = "";
+  if (isManager && st !== 2 && st !== 3) {
+    handleHtml = `
+      <div class="handle-box">
+        <div class="handle-row">
+          <input id="h-${id}" placeholder="填写处理说明，如：已联系维保单位" />
+          <select id="hs-${id}">
+            ${st === 0 ? '<option value="1">处理中</option><option value="3">驳回</option>' : ""}
+            ${st === 1 ? '<option value="2">已解决</option><option value="3">驳回</option>' : ""}
+          </select>
+          <button class="sm" onclick="handleComplaint(${id})">追加处理</button>
+        </div>
+      </div>`;
+  }
+
+  return `
+    <article class="card">
+      <div class="card-top">
+        <div>
+          <span class="card-id">#${id} ${escapeHtml(c.category)}</span>
+          <div class="meta">提交人 ${short(c.reporter)} · ${formatTime(c.createdAt)} · 处理记录 ${recordCount} 条</div>
+        </div>
+        <span class="badge s${st}">${STATUS[st]}</span>
+      </div>
+      ${bodyHtml}
+      ${bodyVerify}
+      <div class="hashline">投诉哈希 ${c.contentHash}｜${uriHtml(c.contentUri)}</div>
+      ${recordCount > 0 ? `<div class="records"><h4>处理留痕</h4>${recordHtml.join("")}</div>` : ""}
+      ${handleHtml}
+    </article>
+  `;
+}
+
 /* ===== 读取链上数据并渲染 ===== */
 async function loadList() {
   const listEl = $("list");
@@ -333,75 +515,14 @@ async function loadList() {
     return;
   }
 
-  const cards = [];
-  // 倒序展示：最新的投诉排在最前
+  /* 倒序展示：最新的投诉排在最前。并发取数据，避免一条条串行等待 */
+  const jobs = [];
   for (let id = total; id >= 1; id--) {
-    const c = await contract.getComplaint(id);
-    const recordCount = Number(c.recordCount);
-
-    const records = [];
-    for (let i = 0; i < recordCount; i++) {
-      const r = await contract.getRecord(id, i);
-      const local = store.get("record", id + "-" + i);
-      let verifyHtml = '<span class="verify none">链下无原文，无法校验</span>';
-      if (local) {
-        const ok = await contract.verifyRecordHash(id, i, hashText(local.text));
-        verifyHtml = ok
-          ? '<span class="verify ok">✓ 内容与链上哈希一致</span>'
-          : '<span class="verify bad">✗ 内容已被改动</span>';
-      }
-      records.push(`
-        <div class="record">
-          <div class="rtop">
-            <span>处理人 ${short(r.handler)} · 推进到「${STATUS[Number(r.newStatus)]}」</span>
-            <span>${formatTime(r.createdAt)}</span>
-          </div>
-          <div class="rtext">${local ? escapeHtml(local.text) : "<i>（链下原文未找到）</i>"}</div>
-          <div class="hashline">哈希 ${shortHash(r.contentHash)}</div>
-          ${verifyHtml}
-        </div>
-      `);
-    }
-
-    const localComplaint = store.get("complaint", id);
-    const bodyHtml = localComplaint
-      ? `<div class="body-text">${escapeHtml(localComplaint.text)}</div>`
-      : '<div class="body-text missing">链下原文不在本浏览器（换设备或清过缓存），只能用哈希核对</div>';
-
-    let handleHtml = "";
-    const st = Number(c.status);
-    if (isManager && st !== 2 && st !== 3) {
-      handleHtml = `
-        <div class="handle-box">
-          <div class="handle-row">
-            <input id="h-${id}" placeholder="填写处理说明，如：已联系维保单位" />
-            <select id="hs-${id}">
-              ${st === 0 ? '<option value="1">处理中</option><option value="3">驳回</option>' : ""}
-              ${st === 1 ? '<option value="2">已解决</option><option value="3">驳回</option>' : ""}
-            </select>
-            <button class="sm" onclick="handleComplaint(${id})">追加处理</button>
-          </div>
-        </div>`;
-    }
-
-    cards.push(`
-      <article class="card">
-        <div class="card-top">
-          <div>
-            <span class="card-id">#${Number(c.id)} ${escapeHtml(c.category)}</span>
-            <div class="meta">提交人 ${short(c.reporter)} · ${formatTime(c.createdAt)} · 处理记录 ${recordCount} 条</div>
-          </div>
-          <span class="badge s${st}">${STATUS[st]}</span>
-        </div>
-        ${bodyHtml}
-        <div class="hashline">投诉哈希 ${c.contentHash}</div>
-        ${recordCount > 0 ? `<div class="records"><h4>处理留痕</h4>${records.join("")}</div>` : ""}
-        ${handleHtml}
-      </article>
-    `);
+    jobs.push(
+      contract.getComplaint(id).then((c) => renderCard(c))
+    );
   }
-
-  listEl.innerHTML = cards.join("");
+  listEl.innerHTML = (await Promise.all(jobs)).join("");
 }
 
 /* ===== 提交投诉 ===== */
@@ -412,35 +533,36 @@ async function submitComplaint() {
     toast("请填写投诉内容", true);
     return;
   }
+
+  const btn = $("submitBtn");
   try {
-    $("submitBtn").disabled = true;
+    btn.disabled = true;
+
+    /* 先把原文放到链下，拿到内容地址；上传失败就不上链，避免链上留下取不到的记录 */
+    const key = "content-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    toast("正在保存链下内容…");
+    const saved = await store.put(text, key);
+
     const hash = hashText(text);
-    const tx = await contract.submitComplaint(category, hash);
+    const tx = await contract.submitComplaint(category, hash, saved.uri);
     toast("交易已发出，等待打包…");
-    const receipt = await tx.wait();
+    await tx.wait();
 
-    // 从事件里取回新投诉的编号
-    let newId = null;
-    for (const log of receipt.logs) {
-      try {
-        const parsed = contract.interface.parseLog(log);
-        if (parsed && parsed.name === "ComplaintSubmitted") {
-          newId = Number(parsed.args.id);
-        }
-      } catch (e) { /* 非本合约事件，忽略 */ }
-    }
-
-    if (newId) {
-      store.set("complaint", newId, { text, category, savedAt: Date.now() });
-    }
+    contentCache.set(saved.uri, text);
     $("content").value = "";
     $("hashPreview").textContent = "";
-    toast("投诉已上链，编号 #" + (newId || "?"));
+    toast("投诉已上链，内容地址 " + saved.uri.slice(0, 28) + (saved.uri.length > 28 ? "…" : ""));
     await loadList();
   } catch (err) {
-    toast("提交失败：" + (err.shortMessage || err.message), true);
+    const msg = err.shortMessage || err.message || String(err);
+    /* 区分是链下存储失败还是上链失败，用户才知道该查哪里 */
+    if (/IPFS|fetch|上传|存储|CID/.test(msg)) {
+      toast("链下保存失败：" + msg, true);
+    } else {
+      toast("提交失败：" + msg, true);
+    }
   } finally {
-    $("submitBtn").disabled = false;
+    btn.disabled = false;
   }
 }
 
@@ -453,23 +575,14 @@ async function handleComplaint(id) {
     return;
   }
   try {
+    const key = "record-" + id + "-" + Date.now();
+    const saved = await store.put(text, key);
     const hash = hashText(text);
-    const tx = await contract.handleComplaint(id, hash, newStatus);
+    const tx = await contract.handleComplaint(id, hash, saved.uri, newStatus);
     toast("交易已发出，等待打包…");
-    const receipt = await tx.wait();
+    await tx.wait();
 
-    // 记录下标 = 处理前的记录条数
-    let index = 0;
-    for (const log of receipt.logs) {
-      try {
-        const parsed = contract.interface.parseLog(log);
-        if (parsed && parsed.name === "ComplaintHandled") {
-          const c = await contract.getComplaint(id);
-          index = Number(c.recordCount) - 1;
-        }
-      } catch (e) { /* 忽略 */ }
-    }
-    store.set("record", id + "-" + index, { text, savedAt: Date.now() });
+    contentCache.set(saved.uri, text);
     toast("处理记录已上链");
     await loadList();
   } catch (err) {
@@ -496,7 +609,10 @@ function formatTime(ts) {
 
 /* ===== 初始化 ===== */
 (async function init() {
-  // 地址来源优先级：URL 参数 > deployed.json > 空
+  applySettings(readSettings());
+  rebuildStore();
+
+  /* 地址来源优先级：URL 参数 > deployed.json > 空 */
   const params = new URLSearchParams(location.search);
   if (params.get("address")) {
     CONTRACT_ADDRESS = params.get("address");
@@ -519,6 +635,15 @@ function formatTime(ts) {
   $("content").addEventListener("input", (e) => {
     const text = e.target.value.trim();
     $("hashPreview").textContent = text ? "实时哈希 " + hashText(text) : "";
+  });
+
+  /* 改存储设置后重建适配器，并清掉内容缓存（网关可能换了） */
+  ["storeMode", "ipfsApi", "gateway", "manualCid"].forEach((id) => {
+    $(id).addEventListener("change", () => {
+      contentCache.clear();
+      rebuildStore();
+      if (contract) loadList();
+    });
   });
 
   if (window.ethereum) {
