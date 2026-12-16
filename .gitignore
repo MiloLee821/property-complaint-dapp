@@ -21,3 +21,6 @@ Thumbs.db
 
 # 日志
 *.log
+
+# 本地截图等临时产物
+frontend/preview-*.png

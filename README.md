@@ -20,11 +20,11 @@
 flowchart LR
     A["业主 / 物业人员"] -->|浏览器 + MetaMask| B["前端页面<br/>原生 HTML/JS + ethers.js"]
     B -->|读: 查询投诉与记录<br/>写: 提交 / 处理| C["ComplaintRegistry 合约<br/>Solidity 0.8.24"]
-    B -->|存正文、照片等原文| D["链下存储<br/>演示用 localStorage<br/>生产可换 IPFS / 数据库"]
-    D -.->|"只把 keccak256(原文) 上链"| C
+    B -->|存正文、照片等原文| D["链下存储适配器 storage.js<br/>本地 localStorage / IPFS 节点 / 手动 CID"]
+    D -.->|"keccak256(原文) 上链<br/>内容地址也上链"| C
 ```
 
-关键分工：**链上只放指纹，链下放原文**。原文体积大、也不需要全网共识，真正要防的是"事后被偷偷改"，所以链上存它的哈希就够了。
+关键分工：**链上只放指纹和地址，链下放原文**。原文体积大、也不需要全网共识，真正要防的是"事后被偷偷改"，所以链上存它的哈希就够了；再存一个 `contentUri` 指明原文在哪，别人拿到这个地址才能自己去核对。
 
 ## 投诉状态机
 
@@ -67,6 +67,7 @@ struct Complaint {
     address reporter;    // 提交人
     string  category;    // 类别：电梯 / 停车 / 噪音…
     string  contentHash; // 链下正文的 keccak256
+    string  contentUri;  // 内容地址：ipfs://Qm… / local://… / 空
     uint64  createdAt;
     uint64  updatedAt;
     Status  status;
@@ -76,17 +77,20 @@ struct Complaint {
 struct HandlingRecord {
     address handler;     // 处理人
     string  contentHash; // 处理说明 + 现场照片的哈希
+    string  contentUri;  // 处理材料的内容地址
     Status  newStatus;   // 这一步推进到什么状态
     uint64  createdAt;
 }
 ```
 
+`contentHash` 和 `contentUri` 是两件事：前者回答"内容有没有被改"，后者回答"内容去哪儿找"。只存哈希的话，一旦原文没了就永远无法核对；只存地址的话，地址指向的内容可以被换掉。两个一起存，才既有定位能力又有防篡改能力。
+
 ### 主要方法
 
 | 方法 | 权限 | 说明 |
 | --- | --- | --- |
-| `submitComplaint(category, contentHash)` | 任何人 | 提交投诉，返回自增编号 |
-| `handleComplaint(id, contentHash, newStatus)` | 处理人 | 追加处理记录并推进状态 |
+| `submitComplaint(category, contentHash, contentUri)` | 任何人 | 提交投诉，返回自增编号 |
+| `handleComplaint(id, contentHash, contentUri, newStatus)` | 处理人 | 追加处理记录并推进状态 |
 | `addManager` / `removeManager` | 合约 owner | 管理物业处理人名单 |
 | `getComplaint(id)` | 任何人 | 查询单条投诉 |
 | `getRecord(id, index)` | 任何人 | 查询某条处理记录 |
@@ -108,14 +112,16 @@ struct HandlingRecord {
 ```
 property-complaint-dapp/
 ├── contracts/
-│   └── ComplaintRegistry.sol     # 合约，约 330 行
+│   └── ComplaintRegistry.sol     # 合约，约 280 行
 ├── test/
-│   └── ComplaintRegistry.test.js # 19 个测试用例
+│   └── ComplaintRegistry.test.js # 合约测试，23 个用例
 ├── scripts/
 │   ├── deploy.js                 # 部署 + 写入演示数据 + 导出前端配置
-│   └── hash.js                   # 计算内容哈希的小工具
+│   ├── hash.js                   # 计算内容哈希的小工具
+│   └── test-storage.js           # 链下存储适配器测试，14 个用例
 ├── frontend/
-│   └── index.html                # 单页前端，ethers.js 走 jsDelivr
+│   ├── index.html                # 单页前端，ethers.js 走 jsDelivr
+│   └── storage.js                # 链下存储适配器（本地 / IPFS / 手动）
 ├── hardhat.config.js
 └── package.json
 ```
@@ -126,10 +132,11 @@ property-complaint-dapp/
 
 ```bash
 npm install
-npx hardhat test
+npx hardhat test          # 合约：23 passing
+npm run test:storage      # 链下存储适配器：14 passing
 ```
 
-预期输出 `19 passing`。
+存储适配器的测试不需要装 IPFS：脚本里起一个本地 HTTP 服务模拟 Kubo 的 `/api/v0/add` 和 `/ipfs/<cid>` 两个接口，验证上传、CID 解析、回读和出错处理。
 
 ### 2. 起本地链
 
@@ -168,44 +175,89 @@ python -m http.server 8080
 http://127.0.0.1:8080/?address=0x你的合约地址
 ```
 
+## 链下存储：三种模式
+
+前端左侧「链下存储」可以切换，选择会记在 localStorage 里，刷新不丢。
+
+| 模式 | 原文存在哪 | 链上 `contentUri` | 适合 |
+| --- | --- | --- | --- |
+| 本地浏览器 | localStorage | `local://complaints:content-…` | 零依赖演示，只需要链和钱包 |
+| IPFS 节点 | 本机 Kubo，按 CID 寻址 | `ipfs://Qm…` | 想演示"换台机器也能取回原文并校验" |
+| 手动填 CID | 你自己在别处上传 | `ipfs://Qm…` | 没有本地节点，但已经有 CID |
+
+三种模式共用 `frontend/storage.js` 一个接口：`put(原文, key)` 返回内容地址，`get(uri)` 把原文取回来。页面不关心底层是 localStorage 还是 IPFS，只拿地址去比对哈希。
+
+想跑 IPFS 模式，先装 Kubo 并起节点：
+
+```bash
+ipfs init
+ipfs daemon
+# 上传接口默认 http://127.0.0.1:5001
+# 本机网关默认 http://127.0.0.1:8080/ipfs/
+```
+
+浏览器从页面直连节点属于跨域请求，Kubo 需要放行来源：
+
+```bash
+ipfs config --json API.HTTPHeaders.Access-Control-Allow-Origin '["*"]'
+ipfs config --json API.HTTPHeaders.Access-Control-Allow-Methods '["PUT","POST","GET"]'
+# 改完重启 ipfs daemon
+```
+
+不想装节点就把网关换成公共网关（如 `https://ipfs.io/ipfs/`），读取能用；上传仍需要一个节点或第三方 Pinning 服务。
+
 ## 演示篡改检测（答辩可以直接演）
 
-1. 用业主账户提交一条投诉，前端会把正文存进浏览器 localStorage（模拟链下数据库），哈希上链；
-2. 打开浏览器控制台，改掉 localStorage 里的正文：
+1. 用业主账户提交一条投诉，前端先把正文存进浏览器 localStorage，拿到 `contentUri`，再把哈希和地址一起上链；
+2. 打开浏览器控制台，改掉刚才那条正文（本地模式存的是纯文本，键名以 `complaints:` 开头）：
    ```js
-   const k = "complaints:1";
-   const v = JSON.parse(localStorage.getItem(k));
-   v.text = "这条内容被物业偷偷改过了";
-   localStorage.setItem(k, JSON.stringify(v));
+   const k = Object.keys(localStorage).find(k => k.startsWith("complaints:content-"));
+   localStorage.setItem(k, "这条内容被物业偷偷改过了");
    ```
 3. 刷新页面，投诉卡片下会显示 **✗ 内容已被改动**。
 
-链上哈希没变，链下内容变了，比对立刻失败。这就是存证系统的核心价值。
+链上哈希没变，链下内容变了，比对立刻失败。这就是存证系统的核心价值。换成 IPFS 模式同理：CID 是不可变的，改内容必然改变 CID，链上记的地址就再也指向不到它。
 
 ## 测试覆盖
 
-19 个用例，分四组：
+合约 23 个用例，分四组：
 
 - **部署与权限**：owner 设置、处理人增删、非 owner 越权被拒
-- **提交投诉**：编号自增、初始状态、事件触发、空字段被拒
-- **处理流程与状态机**：正常流转、跳步被拒、回退被拒、终态锁定、非处理人越权、不存在的投诉
+- **提交投诉**：编号自增、初始状态、事件触发、空字段被拒、保存 IPFS 地址、允许空地址
+- **处理流程与状态机**：正常流转、跳步被拒、回退被拒、终态锁定、非处理人越权、不存在的投诉、处理哈希为空被拒
 - **存证校验与查询**：哈希一致通过、内容改动后失败、越界下标返回 false、按提交人分页
 
 ```bash
 npx hardhat test
-# 19 passing (936ms)
+# 23 passing (794ms)
+```
+
+链下存储适配器 14 个用例：
+
+- **CID 解析**：`ipfs://` 前缀、裸 CID、非法字符串
+- **响应解析**：Kubo 多行 JSON 取最后的 Hash、坏行跳过
+- **local 模式**：写入返回 `local://`、按地址回读、空内容被拒
+- **ipfs 模式**：上传返回 CID、经网关回读原文、不存在的 CID 返回 null
+- **manual 模式**：使用外部 CID、非法 CID 被拒
+- **错误处理**：节点不可达时 `put` 报错
+
+```bash
+npm run test:storage
+# 共 14 项，14 通过，0 失败
 ```
 
 ## 已知限制
 
-- **链下存储用的是 localStorage**，只是为了让演示不需要额外服务。换设备或清缓存就看不到原文了，生产环境要换 IPFS 或带备份的数据库。
+- **默认还是本地存储**。想让别人也能校验，得切到 IPFS 模式并保证节点在线；只用 localStorage 时，换设备或清缓存就看不到原文了。
+- **IPFS 上传依赖本机节点或第三方服务**，页面没有内置 Pinata 之类的 API Key，也没有做上传进度与重试。
 - **没有身份认证**。合约不校验提交人是不是真实业主，这属于链下实名环节。
 - **没有分页查询全部投诉**的接口，前端是一次性遍历 1..count。投诉量上千时应该改成事件索引 + 链下缓存。
-- **图片证据没有实现**。目前哈希的是文本，接 IPFS 后同一套逻辑可以覆盖图片。
+- **图片证据没有实现**。目前哈希的是文本，`storage.js` 的 `put` 接收字符串，换 IPFS 后同一套逻辑可以扩展到图片。
 
 ## 后续规划
 
-- [ ] 链下存储换成 IPFS，前端用 Pinata 或本地 IPFS 节点上传
+- [x] 链下存储换成 IPFS，前端支持本地 IPFS 节点直传
+- [ ] 支持图片证据：上传后拿 CID，正文与图片一起算哈希
 - [ ] 增加按状态、类别的链下索引服务，支持筛选与统计
 - [ ] 处理超时自动升级：物业 72 小时不接单，事件触发提醒
 - [ ] 合约升级为可验证的 UUPS 代理，预留字段扩展
