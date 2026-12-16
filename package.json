@@ -1,0 +1,17 @@
+{
+  "name": "property-complaint-dapp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "基于区块链的物业服务投诉与处理记录存证系统",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost",
+    "deploy:inproc": "hardhat run scripts/deploy.js"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "hardhat": "^2.22.17"
+  }
+}

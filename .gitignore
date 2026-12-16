@@ -1,0 +1,23 @@
+# 依赖
+node_modules/
+
+# Hardhat 编译产物与缓存（可重新生成，不必入库）
+artifacts/
+cache/
+typechain-types/
+
+# 部署脚本生成的前端配置，含本地链地址，不入库
+frontend/deployed.json
+
+# 环境变量与密钥，绝对不能提交
+.env
+.env.*
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
